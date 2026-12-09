@@ -270,6 +270,55 @@ Les deux routes `/health` serviront à Kubernetes, à l'étape 3. Réfléchissez
 | `prediction_confidence` | histogramme | La confiance des prédictions, par version du modèle |
 | `model_info` | jauge | Le modèle chargé, avec sa précision |
 
+### Observabilité avec Grafana Cloud
+
+Utilisez la stack Grafana Cloud du groupe dans une région européenne. Dans le portail, relevez l’URL `remote_write` et l’identifiant de l’instance Prometheus. Créez un jeton de politique d’accès limité à `metrics:write` pour Alloy, puis créez son Secret depuis PowerShell. Le jeton est saisi dans le terminal en mode masqué.
+
+```powershell
+kubectl --context docker-desktop apply -f monitoring/alloy-rbac.yaml
+$metricsUrl = Read-Host 'URL remote_write (https://…/api/prom/push)'
+$metricsId = Read-Host "Identifiant de l’instance Prometheus"
+$secureToken = Read-Host 'Jeton metrics:write' -AsSecureString
+try {
+    $metricsToken = [pscredential]::new('alloy', $secureToken).GetNetworkCredential().Password
+    @{
+        apiVersion = 'v1'
+        kind = 'Secret'
+        metadata = @{name = 'sentiment-remote-write'; namespace = 'sentiment-monitoring'}
+        type = 'Opaque'
+        stringData = @{
+            PROMETHEUS_REMOTE_WRITE_URL = $metricsUrl
+            PROMETHEUS_USERNAME = $metricsId
+            PROMETHEUS_TOKEN = $metricsToken
+        }
+    } | ConvertTo-Json -Depth 4 | kubectl --context docker-desktop create -f -
+} finally {
+    Remove-Variable metricsToken,secureToken -ErrorAction SilentlyContinue
+}
+```
+
+Cette création du Secret s’effectue au premier déploiement. Installez ensuite Alloy avec Helm. Il collecte `/metrics` sur chaque pod API, sonde `/health` via le Service et récupère le CPU et la mémoire des pods du TD depuis cAdvisor. Les séries sont identifiées par `cluster="td2-docker-desktop"`.
+
+```powershell
+helm upgrade --install sentiment-alloy alloy --repo https://grafana.github.io/helm-charts `
+  --version 1.16.0 --kube-context docker-desktop --namespace sentiment-monitoring `
+  -f monitoring/alloy-values.yaml --set-file alloy.configMap.content=monitoring/alloy.alloy `
+  --wait --timeout 5m
+kubectl --context docker-desktop -n sentiment-monitoring logs deployment/sentiment-alloy -c alloy --tail=40
+```
+
+Dans Grafana Cloud, importez [`grafana-dashboard.json`](monitoring/grafana-dashboard.json) via **Dashboards** → **New** → **Import** et sélectionnez la source Prometheus de la stack. Dans **Alerting** → **Alert rules**, importez [`td2-sentiment.rules.yaml`](monitoring/td2-sentiment.rules.yaml) comme fichier Prometheus YAML dans un dossier `TD2`. Sélectionnez la même source Prometheus. La règle `SentimentPredictHighErrorRate` passe à `Firing` quand le taux de réponses HTTP 5xx de `POST /predict` dépasse 5 % pendant cinq minutes.
+
+Pour la démonstration, envoyez des prédictions réussies pendant au moins une minute, puis augmentez `FAULT_ERROR_RATE` et poursuivez les requêtes pendant la panne. La collecte se fait toutes les 15 secondes et le taux est calculé sur deux minutes. Gardez les captures du tableau de bord et de l’alerte `Firing`, puis retirez la surcharge pour retrouver les valeurs de la ConfigMap.
+
+```powershell
+kubectl --context docker-desktop -n sentiment set env deployment/api FAULT_ERROR_RATE=0.4
+kubectl --context docker-desktop -n sentiment rollout status deployment/api
+# Envoyer des POST /predict en continu et relever l’alerte dans Grafana.
+kubectl --context docker-desktop -n sentiment set env deployment/api FAULT_ERROR_RATE-
+kubectl --context docker-desktop -n sentiment rollout status deployment/api
+```
+
 ## 8. Problèmes fréquents
 
 **`python` n'est pas reconnu, ou ce n'est pas la version 3.12.**

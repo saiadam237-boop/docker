@@ -1,0 +1,28 @@
+controller:
+  type: deployment
+  replicas: 1
+  updateStrategy:
+    type: Recreate
+
+crds:
+  create: false
+
+rbac:
+  create: false
+
+serviceAccount:
+  create: true
+  name: sentiment-alloy
+
+alloy:
+  enableReporting: false
+  envFrom:
+    - secretRef:
+        name: sentiment-remote-write
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
