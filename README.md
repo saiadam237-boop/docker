@@ -171,6 +171,12 @@ ruff check .            # les erreurs et le style du code
 ruff format --check .   # la mise en forme
 ```
 
+### Intégration et livraison continues
+
+GitHub Actions lance le lint, les tests et la construction de l’image à chaque push et à chaque pull request. Pour fusionner dans `main`, ouvrez une pull request et attendez la réussite du contrôle **Validation**.
+
+Chaque push sur `main` déclenche aussi la publication de l’image dans `ghcr.io/<compte>/<dépôt>`. Les tags correspondent au SHA complet du commit et à la version `v1.0.<numéro d’exécution du workflow>`. L’onglet **Actions** affiche les résultats et le journal de publication. Les versions de l’image figurent dans **Packages**.
+
 ## 6. Configurer l'application
 
 L'application ne contient **aucun réglage en dur** : tout passe par des **variables d'environnement**. C'est ce qui permet d'utiliser la même image en test et en production.
