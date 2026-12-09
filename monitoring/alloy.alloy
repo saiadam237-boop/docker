@@ -68,6 +68,11 @@ prometheus.relabel "api_health" {
     regex         = "probe_success"
     action        = "keep"
   }
+
+  rule {
+    target_label = "job"
+    replacement  = "sentiment-health"
+  }
 }
 
 discovery.kubernetes "nodes" {
