@@ -1,0 +1,19 @@
+groups:
+  - name: td2-sentiment
+    interval: 30s
+    rules:
+      - alert: SentimentPredictHighErrorRate
+        expr: |
+          (
+            sum(rate(http_requests_total{cluster="td2-docker-desktop",job="sentiment-api",route="/predict",method="POST",status=~"5.."}[2m]))
+            or 0 * sum(rate(http_requests_total{cluster="td2-docker-desktop",job="sentiment-api",route="/predict",method="POST"}[2m]))
+          )
+          / (sum(rate(http_requests_total{cluster="td2-docker-desktop",job="sentiment-api",route="/predict",method="POST"}[2m])) > 0)
+          > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          service: sentiment-api
+        annotations:
+          summary: Le taux d’erreur de l’API de sentiment dépasse 5 %
+          description: Les réponses HTTP 5xx de POST /predict dépassent 5 % depuis cinq minutes.
