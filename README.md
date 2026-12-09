@@ -103,6 +103,56 @@ Si le port 8000 est déjà utilisé, définissez `$env:API_PORT = "8001"` dans P
 
 Pour ce TP local, PostgreSQL accepte les connexions sans mot de passe sur le réseau Docker interne auquel seuls l'API et PostgreSQL sont rattachés. Le port de la base reste interne à Docker. En déploiement, configurez une authentification et fournissez les identifiants via un secret.
 
+### Avec Kubernetes sur Docker Desktop
+
+Activez Kubernetes dans Docker Desktop. Depuis la racine du dépôt, vérifiez que le nœud est `Ready`, puis créez le namespace et le Secret. Ce bloc PowerShell crée un mot de passe aléatoire lors du premier déploiement et conserve le Secret si vous relancez les commandes.
+
+```powershell
+kubectl --context docker-desktop get nodes
+kubectl --context docker-desktop apply -f k8s/00-namespace.yaml
+
+$postgresSecret = kubectl --context docker-desktop -n sentiment get secret postgres-credentials --ignore-not-found -o name
+if ($LASTEXITCODE -ne 0) { throw "Impossible de vérifier le Secret PostgreSQL." }
+if (-not $postgresSecret) {
+    $postgresPassword = [guid]::NewGuid().ToString('N')
+    try {
+        @{
+            apiVersion = 'v1'
+            kind = 'Secret'
+            metadata = @{name = 'postgres-credentials'; namespace = 'sentiment'}
+            type = 'Opaque'
+            stringData = @{
+                POSTGRES_USER = 'sentiment'
+                POSTGRES_DB = 'sentiment'
+                POSTGRES_PASSWORD = $postgresPassword
+                DATABASE_URL = "postgresql://sentiment:${postgresPassword}@postgres:5432/sentiment"
+            }
+        } | ConvertTo-Json -Depth 4 | kubectl --context docker-desktop create -f -
+        if ($LASTEXITCODE -ne 0) { throw "Impossible de créer le Secret PostgreSQL." }
+    } finally {
+        Remove-Variable postgresPassword
+    }
+}
+```
+
+Déployez PostgreSQL et attendez qu’il soit prêt avant de lancer les deux réplicas de l’API. L’image de l’API vient du pipeline GHCR et le manifeste fixe son tag et son digest.
+
+```powershell
+kubectl --context docker-desktop apply -f k8s/10-postgres.yaml
+kubectl --context docker-desktop -n sentiment rollout status deployment/postgres --timeout=180s
+kubectl --context docker-desktop apply -f k8s/20-api.yaml
+kubectl --context docker-desktop -n sentiment rollout status deployment/api --timeout=180s
+kubectl --context docker-desktop -n sentiment get deployments,pods,services,pvc
+kubectl --context docker-desktop -n sentiment get endpointslices -l kubernetes.io/service-name=api
+kubectl --context docker-desktop -n sentiment port-forward service/api 8080:80
+```
+
+Ouvrez `http://localhost:8080` pendant que le port-forward tourne. Les Services `ClusterIP` donnent une adresse stable dans le cluster. Pour tester la continuité pendant la suppression d’un pod, envoyez les requêtes à `http://api/health` depuis un autre pod du namespace. Un port-forward utilise un seul pod pour la durée de la connexion.
+
+La readiness utilise `/health` afin de retirer du Service les pods qui ne peuvent plus joindre PostgreSQL. La liveness utilise `/health/live` pour éviter de redémarrer l’API lors d’une panne de la base. PostgreSQL utilise un seul réplica, la stratégie `Recreate` et le PVC `postgres-data` pour conserver les prédictions entre deux pods.
+
+Les mesures initiales avec Compose étaient d’environ 124 Mio pour l’API et 51 Mio pour PostgreSQL. Les requests mémoire de 192 Mio et 128 Mio laissent une marge au démarrage. Les limites de 384 Mio et 256 Mio bornent la consommation de chaque conteneur sur le nœud local. Chaque conteneur demande 100 millicœurs et peut en utiliser jusqu’à 500.
+
 ### Avec Python
 
 C'est le premier réflexe avant de conteneuriser : **comprendre comment l'application démarre**. Il vous faut **Python 3.12**.
